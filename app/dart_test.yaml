@@ -1,0 +1,7 @@
+# Recognized test tags.
+# `golden` marks pixel-comparison golden tests, which are platform-sensitive and
+# require committed reference PNGs. CI runs `flutter test --exclude-tags golden`;
+# run them locally with `flutter test --tags golden` (add `--update-goldens` the
+# first time or after intentional theme changes).
+tags:
+  golden:

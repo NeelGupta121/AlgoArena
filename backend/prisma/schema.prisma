@@ -1,0 +1,346 @@
+// AlgoArena data model. Mirrors docs/DATA-MODEL.md.
+// All phases are modeled up front to avoid painful migrations later; only Phase-1
+// entities are exercised by the MVP APIs.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ----------------------------- Enums -----------------------------
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum Language {
+  PYTHON
+  JAVA
+  CPP
+  JAVASCRIPT
+  GO
+}
+
+enum SubmissionStatus {
+  PENDING
+  RUNNING
+  ACCEPTED
+  WRONG_ANSWER
+  TLE
+  MLE
+  RUNTIME_ERROR
+  COMPILE_ERROR
+}
+
+enum ProgressStatus {
+  TODO
+  ATTEMPTED
+  SOLVED
+}
+
+enum ContestStatus {
+  DRAFT
+  SCHEDULED
+  LIVE
+  FINISHED
+}
+
+enum DesignType {
+  HLD
+  LLD
+  SYSTEM_DESIGN
+}
+
+// -------------------------- Phase 1: core --------------------------
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  googleId     String?  @unique
+  handle       String   @unique
+  name         String
+  avatarUrl    String?
+  role         Role     @default(USER)
+  streakCount  Int      @default(0)
+  lastActiveOn DateTime?
+  lastActiveDay Int?     // local day index (frozen with the offset at solve time)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  refreshTokens   RefreshToken[]
+  submissions     Submission[]
+  problemProgress UserProblemProgress[]
+  lessonProgress  LessonProgress[]
+  reviewCards     ReviewCard[]
+  rating          Rating?
+  ratingChanges   RatingChange[]
+  contestEntries  ContestParticipation[]
+  designSubmissions DesignSubmission[]
+  drafts          Draft[]
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model Topic {
+  id          String   @id @default(uuid())
+  slug        String   @unique
+  name        String
+  description String?
+  order       Int      @default(0)
+
+  lessons  Lesson[]
+  problems Problem[]
+}
+
+model Lesson {
+  id              String   @id @default(uuid())
+  topicId         String
+  topic           Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  slug            String   @unique
+  title           String
+  contentMarkdown String
+  order           Int      @default(0)
+  estMinutes      Int      @default(10)
+
+  progress LessonProgress[]
+
+  @@index([topicId, order])
+}
+
+model Problem {
+  id                String     @id @default(uuid())
+  slug              String     @unique
+  title             String
+  difficulty        Difficulty
+  topicId           String?
+  topic             Topic?     @relation(fields: [topicId], references: [id])
+  statementMarkdown String
+  constraints       String?
+  timeLimitMs       Int        @default(2000)
+  memoryLimitKb     Int        @default(262144)
+  leetcodeUrl       String?
+  isPublished       Boolean    @default(false)
+  createdAt         DateTime   @default(now())
+
+  tags           Tag[]
+  testCases      TestCase[]
+  codeTemplates  CodeTemplate[]
+  submissions    Submission[]
+  progress       UserProblemProgress[]
+  reviewCards    ReviewCard[]
+  contestProblems ContestProblem[]
+  drafts         Draft[]
+
+  @@index([topicId, difficulty])
+}
+
+model Tag {
+  id       String    @id @default(uuid())
+  name     String    @unique
+  problems Problem[]
+}
+
+model TestCase {
+  id             String  @id @default(uuid())
+  problemId      String
+  problem        Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  input          String
+  expectedOutput String
+  isSample       Boolean @default(false)
+  ordinal        Int     @default(0)
+
+  @@index([problemId, ordinal])
+}
+
+model CodeTemplate {
+  id        String   @id @default(uuid())
+  problemId String
+  problem   Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  language  Language
+  template  String
+
+  @@unique([problemId, language])
+}
+
+model Submission {
+  id          String           @id @default(uuid())
+  userId      String
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId   String
+  problem     Problem          @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  language    Language
+  sourceCode  String
+  status      SubmissionStatus @default(PENDING)
+  runtimeMs   Int?
+  memoryKb    Int?
+  passedCount Int              @default(0)
+  totalCount  Int              @default(0)
+  judge0Token String?
+  contestId   String?
+  contest     Contest?         @relation(fields: [contestId], references: [id])
+  createdAt   DateTime         @default(now())
+
+  @@index([userId, problemId, createdAt])
+  @@index([contestId])
+}
+
+model UserProblemProgress {
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId String
+  problem   Problem        @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  status    ProgressStatus @default(TODO)
+  solvedAt  DateTime?
+  updatedAt DateTime       @updatedAt
+
+  @@id([userId, problemId])
+}
+
+model LessonProgress {
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonId    String
+  lesson      Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  completedAt DateTime?
+
+  @@id([userId, lessonId])
+}
+
+// Spaced repetition (SM-2 style) — the retention differentiator.
+model ReviewCard {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId    String
+  problem      Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  easeFactor   Float    @default(2.5)
+  intervalDays Int      @default(1)
+  reps         Int      @default(0)
+  dueAt        DateTime @default(now())
+
+  @@unique([userId, problemId])
+  @@index([userId, dueAt])
+}
+
+// ------------------------ Phase 2: compete ------------------------
+
+model Rating {
+  userId     String   @id
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rating     Float    @default(1500)
+  deviation  Float    @default(350)
+  volatility Float    @default(0.06)
+  updatedAt  DateTime @updatedAt
+}
+
+model RatingChange {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contestId String?
+  oldRating Float
+  newRating Float
+  delta     Float
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model Contest {
+  id       String        @id @default(uuid())
+  slug     String        @unique
+  title    String
+  startsAt DateTime
+  endsAt   DateTime
+  status   ContestStatus @default(DRAFT)
+
+  problems      ContestProblem[]
+  participations ContestParticipation[]
+  submissions    Submission[]
+}
+
+model ContestProblem {
+  contestId String
+  contest   Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  problemId String
+  problem   Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  points    Int     @default(100)
+  ordinal   Int     @default(0)
+
+  @@id([contestId, problemId])
+}
+
+model ContestParticipation {
+  id         String    @id @default(uuid())
+  contestId  String
+  contest    Contest   @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  score      Int       @default(0)
+  penalty    Int       @default(0)
+  rank       Int?
+  finishedAt DateTime?
+
+  @@unique([contestId, userId])
+}
+
+// ------------------------ Phase 3: design -------------------------
+
+model DesignModule {
+  id              String     @id @default(uuid())
+  slug            String     @unique
+  title           String
+  type            DesignType
+  contentMarkdown String
+  order           Int        @default(0)
+
+  submissions DesignSubmission[]
+}
+
+model DesignSubmission {
+  id          String       @id @default(uuid())
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  moduleId    String
+  module      DesignModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  answerJson  Json
+  rubricScore Float?
+  createdAt   DateTime     @default(now())
+
+  @@index([userId, moduleId])
+}
+
+// Server-side autosave draft, for cross-device sync. One per user+problem+language.
+model Draft {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId String
+  problem   Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  language  Language
+  code      String
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, problemId, language])
+}

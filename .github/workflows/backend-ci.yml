@@ -1,0 +1,188 @@
+name: ci
+
+# CI for the AlgoArena monorepo:
+#   - backend: NestJS build + unit + e2e (against a real Postgres service)
+#   - flutter: app analyze + test
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'backend/**'
+      - 'app/**'
+      - '.github/workflows/backend-ci.yml'
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'backend/**'
+      - 'app/**'
+      - '.github/workflows/backend-ci.yml'
+
+# Cancel a previous run on the same ref when a new commit arrives.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend — build + unit + e2e (Postgres)
+    runs-on: ubuntu-latest
+
+    # All `run` steps execute inside backend/.
+    defaults:
+      run:
+        working-directory: backend
+
+    env:
+      # NODE_ENV must NOT be 'production' or DevOnlyGuard 404s /auth/dev-login,
+      # which the e2e suite depends on.
+      NODE_ENV: test
+      DATABASE_URL: postgresql://algoarena:algoarena@localhost:5432/algoarena?schema=public
+      JWT_ACCESS_SECRET: ci-access-secret
+      JWT_REFRESH_SECRET: ci-refresh-secret
+      JWT_ACCESS_TTL: 15m
+      JWT_REFRESH_TTL: 30d
+
+    # Mirrors docker-compose.yml's db service (postgres:16-alpine, algoarena/algoarena).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: algoarena
+          POSTGRES_PASSWORD: algoarena
+          POSTGRES_DB: algoarena
+        ports:
+          - 5432:5432
+        # Gate steps until Postgres is accepting connections.
+        options: >-
+          --health-cmd "pg_isready -U algoarena -d algoarena"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # No lockfile is committed yet, so we cache the npm download dir keyed on
+      # package.json. Once you commit backend/package-lock.json, prefer
+      # setup-node's built-in `cache: npm` + `npm ci` for reproducible installs.
+      - name: Cache npm
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('backend/package.json') }}
+          restore-keys: |
+            npm-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Typecheck / build
+        run: npm run build
+
+      # Full migration history now exists (0_init + add_last_active_day), so apply
+      # it with migrate deploy — the production-correct path.
+      - name: Apply migrations to test database
+        run: npx prisma migrate deploy
+
+      - name: Unit tests
+        run: npm test
+
+      - name: E2E tests (dev-login -> finalize -> ratings move)
+        run: npm run test:e2e
+
+  flutter:
+    name: Flutter — analyze + test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Pinned EXACTLY to the version that generated test/goldens/*.png —
+          # goldens are engine/Skia-version sensitive, so CI must match to stay green.
+          # ⚠ When bumping this, regenerate goldens in the SAME PR:
+          #     cd app && flutter test --tags golden --update-goldens
+          # renovate: datasource=github-releases depName=flutter/flutter
+          flutter-version: '3.24.0'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      # Fail early with a CLEAR message if a golden test references a PNG that
+      # isn't committed (otherwise `flutter test` fails with a cryptic diff).
+      - name: Check golden references exist
+        shell: bash
+        run: |
+          [ -d test ] || { echo "No test/ dir; skipping."; exit 0; }
+          missing=0
+          while IFS=: read -r file _ match; do
+            golden=$(sed -nE "s/.*matchesGoldenFile\([[:space:]]*['\"]([^'\"]+)['\"].*/\1/p" <<<"$match")
+            [ -n "$golden" ] || continue
+            resolved="$(dirname "$file")/$golden"
+            if [ ! -f "$resolved" ]; then
+              echo "::error file=$file::Missing golden reference '$golden' (expected at $resolved)"
+              missing=1
+            fi
+          done < <(grep -rn "matchesGoldenFile(" test/ || true)
+          if [ "$missing" -ne 0 ]; then
+            echo "Golden reference PNG(s) missing. Regenerate and commit them:"
+            echo "    flutter test --tags golden --update-goldens   # writes test/goldens/*.png"
+            echo "    git add test/**/goldens/*.png && git commit"
+            exit 1
+          fi
+          echo "All referenced golden PNGs are present."
+
+      # Runs the full suite INCLUDING pixel goldens. The reference PNGs were
+      # generated on Linux with the pinned Flutter version above, so CI
+      # (ubuntu-latest, same version) renders identically. Refresh an intentional
+      # visual change with: flutter test --tags golden --update-goldens
+      - name: Test
+        run: |
+          if [ -d test ]; then
+            flutter test
+          else
+            echo "No test/ directory yet — skipping flutter test."
+          fi
+
+
+  docker:
+    name: Docker image build
+    runs-on: ubuntu-latest
+    needs: backend   # only build the image from code that passed build + tests
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: false          # validate the build only; no registry push
+          load: true
+          tags: algoarena-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

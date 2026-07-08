@@ -1,0 +1,12 @@
+node_modules
+dist
+build
+coverage
+test
+.env
+.env.*
+*.log
+.git
+.gitignore
+Dockerfile
+docker-compose*.yml

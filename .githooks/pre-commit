@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#
+# Pre-commit hook: fail if a Flutter golden test references a PNG that doesn't
+# exist on disk (mirrors the CI "Check golden references exist" step, so you find
+# out at commit time instead of in CI).
+#
+# Enable once (this repo is not tracked by the default .git/hooks path):
+#     git config core.hooksPath .githooks
+#
+set -eo pipefail
+
+APP_DIR="app"
+[ -d "$APP_DIR/test" ] || exit 0   # nothing to check
+
+missing=0
+while IFS=: read -r file _ match; do
+  golden=$(sed -nE "s/.*matchesGoldenFile\([[:space:]]*['\"]([^'\"]+)['\"].*/\1/p" <<<"$match")
+  [ -n "$golden" ] || continue
+  resolved="$(dirname "$file")/$golden"
+  if [ ! -f "$resolved" ]; then
+    echo "  ✗ missing golden reference '$golden' (expected at $resolved)" >&2
+    missing=1
+  fi
+done < <(grep -rn "matchesGoldenFile(" "$APP_DIR/test" || true)
+
+if [ "$missing" -ne 0 ]; then
+  {
+    echo ""
+    echo "Commit blocked: golden reference PNG(s) missing."
+    echo "Generate them, then re-stage and commit:"
+    echo "    (cd $APP_DIR && flutter test --tags golden --update-goldens)"
+    echo "    git add $APP_DIR/test/**/goldens/*.png"
+    echo "(To bypass in an emergency: git commit --no-verify)"
+  } >&2
+  exit 1
+fi

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track the pinned Flutter SDK version in the CI workflow (marker-based).",
+      "fileMatch": ["^\\.github/workflows/[^/]+\\.ya?ml$"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+flutter-version:\\s*['\"](?<currentValue>[^'\"]+)['\"]"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "matchDepNames": ["flutter/flutter"],
+      "addLabels": ["golden-regen-required"],
+      "prBodyNotes": [
+        "⚠️ Bumping Flutter changes golden rendering. Regenerate the reference PNGs **in this PR**: `cd app && flutter test --tags golden --update-goldens`, then commit `app/test/goldens/*.png`. CI runs the full suite (goldens included), so a stale reference will fail the `Test` step."
+      ]
+    }
+  ]
+}
