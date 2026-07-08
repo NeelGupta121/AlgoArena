@@ -67,21 +67,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-
-      # No lockfile is committed yet, so we cache the npm download dir keyed on
-      # package.json. Once you commit backend/package-lock.json, prefer
-      # setup-node's built-in `cache: npm` + `npm ci` for reproducible installs.
-      - name: Cache npm
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('backend/package.json') }}
-          restore-keys: |
-            npm-${{ runner.os }}-
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
 
       - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+        run: npm ci
 
       - name: Generate Prisma client
         run: npx prisma generate
