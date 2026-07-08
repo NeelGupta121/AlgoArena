@@ -20,7 +20,8 @@ algoarena/
 │   ├── DATA-MODEL.md     # Entities, ERD, relationships (mirrors Prisma schema)
 │   ├── JUDGE-DECISION.md # ADR: how we handle "LeetCode problems" + code judging
 │   ├── ARCHITECTURE.md   # System architecture, auth flow, deployment
-│   └── CONTENT-AUTHORING.md # Add lessons/problems/design modules (admin UI + seed)
+│   ├── CONTENT-AUTHORING.md # Add lessons/problems/design modules (admin UI + seed)
+│   └── DEPLOY.md         # Production deploy checklist (Google IDs, Judge0, secrets, TLS)
 ├── backend/              # NestJS API — auth, problems, submissions, ratings
 │   ├── prisma/
 │   │   ├── schema.prisma
