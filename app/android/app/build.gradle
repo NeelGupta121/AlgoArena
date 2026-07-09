@@ -8,7 +8,11 @@ plugins {
 android {
     namespace = "com.example.app"
     compileSdk = 35
-    ndkVersion = flutter.ndkVersion
+    // Pinned to the version plugins request; silences the Flutter NDK advisory
+    // warning (flutter.ndkVersion resolves to 23.1.7779620 on Flutter 3.24).
+    // Inert unless a native build task runs (this app has none), so it does not
+    // force an NDK download.
+    ndkVersion = "26.1.10909125"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
