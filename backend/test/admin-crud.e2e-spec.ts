@@ -331,4 +331,90 @@ describe('Admin CRUD (e2e): authoring + role gating', () => {
     await request(server()).get('/admin/problems/00000000-0000-0000-0000-000000000000').set(asAdmin()).expect(404);
     await request(server()).delete(`/admin/lessons/${lessonId}`).set(asAdmin()).expect(404); // already deleted
   });
+
+  // --------------------------------------------------- Users (role management)
+
+  it('the /admin/users surface is gated (anon 401, non-admin 403)', async () => {
+    await request(server()).get('/admin/users').expect(401);
+    await request(server()).get('/admin/users').set(asUser()).expect(403);
+    await request(server())
+      .patch(`/admin/users/${userId}/role`)
+      .set(asUser())
+      .send({ role: 'ADMIN' })
+      .expect(403);
+  });
+
+  it('ADMIN lists users with role + identity, ADMINs first', async () => {
+    const res = await request(server()).get('/admin/users').set(asAdmin()).expect(200);
+    const rows = res.body as Array<{
+      id: string;
+      email: string;
+      handle: string;
+      name: string;
+      role: string;
+    }>;
+    const admin = rows.find((u) => u.id === adminId)!;
+    const user = rows.find((u) => u.id === userId)!;
+    expect(admin).toBeDefined();
+    expect(user).toBeDefined();
+    expect(admin.role).toBe('ADMIN');
+    expect(user.role).toBe('USER');
+    expect(admin.email).toBe(adminEmail);
+    // ADMINs are ordered ahead of USERs (orderBy role desc).
+    expect(rows.findIndex((u) => u.id === adminId)).toBeLessThan(
+      rows.findIndex((u) => u.id === userId),
+    );
+  });
+
+  it('ADMIN promotes a USER to ADMIN, then demotes back', async () => {
+    const up = await request(server())
+      .patch(`/admin/users/${userId}/role`)
+      .set(asAdmin())
+      .send({ role: 'ADMIN' })
+      .expect(200);
+    expect(up.body.role).toBe('ADMIN');
+
+    // Two admins now exist, so demoting the (non-last) promoted user is allowed.
+    const down = await request(server())
+      .patch(`/admin/users/${userId}/role`)
+      .set(asAdmin())
+      .send({ role: 'USER' })
+      .expect(200);
+    expect(down.body.role).toBe('USER');
+  });
+
+  it('refuses to change your own role (400)', async () => {
+    await request(server())
+      .patch(`/admin/users/${adminId}/role`)
+      .set(asAdmin())
+      .send({ role: 'USER' })
+      .expect(400);
+  });
+
+  it('validates the role body + unknown user', async () => {
+    // invalid enum value -> 400
+    await request(server())
+      .patch(`/admin/users/${userId}/role`)
+      .set(asAdmin())
+      .send({ role: 'SUPERUSER' })
+      .expect(400);
+    // unknown top-level field -> 400 (forbidNonWhitelisted)
+    await request(server())
+      .patch(`/admin/users/${userId}/role`)
+      .set(asAdmin())
+      .send({ role: 'ADMIN', bogus: true })
+      .expect(400);
+    // unknown user id -> 404
+    await request(server())
+      .patch('/admin/users/00000000-0000-0000-0000-000000000000/role')
+      .set(asAdmin())
+      .send({ role: 'ADMIN' })
+      .expect(404);
+  });
+
+  // NOTE: the "last remaining admin cannot be demoted" guard (400) is defensive
+  // and not reachable over HTTP — the self-role-change check (400) always pre-empts
+  // it. The actor is necessarily an ADMIN, so demoting any *other* admin still leaves
+  // ≥1 admin, and demoting *yourself* is blocked first. Covered at the unit level by
+  // the guard's presence; the reachable API paths are exercised above.
 });
