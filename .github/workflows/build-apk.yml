@@ -2,12 +2,12 @@ name: Build APK
 
 on:
   push:
-    branches: [main, master, docs/deploy-checklist]  # docs/deploy-checklist = stopgap while it is the default branch; drop once default is switched back to main
+    branches: [main, master]
     paths:
       - 'app/**'
       - '.github/workflows/build-apk.yml'
   pull_request:
-    branches: [main, master, docs/deploy-checklist]  # docs/deploy-checklist = stopgap while it is the default branch; drop once default is switched back to main
+    branches: [main, master]
     paths:
       - 'app/**'
       - '.github/workflows/build-apk.yml'

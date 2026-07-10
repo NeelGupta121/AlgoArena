@@ -5,13 +5,13 @@ name: ci
 #   - flutter: app analyze + test
 on:
   push:
-    branches: [main, master, docs/deploy-checklist]  # docs/deploy-checklist = stopgap while it is the default branch; drop once default is switched back to main
+    branches: [main, master]
     paths:
       - 'backend/**'
       - 'app/**'
       - '.github/workflows/backend-ci.yml'
   pull_request:
-    branches: [main, master, docs/deploy-checklist]  # docs/deploy-checklist = stopgap while it is the default branch; drop once default is switched back to main
+    branches: [main, master]
     paths:
       - 'backend/**'
       - 'app/**'
