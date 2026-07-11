@@ -1,0 +1,59 @@
+# Render Blueprint — deploys the AlgoArena backend (NestJS API) on the FREE tier.
+#
+# Why this shape (Path A): Judge0's self-hosted engine needs a *privileged*
+# container, which free PaaS tiers won't run — so code execution uses the hosted
+# Judge0 CE "Basic" plan on RapidAPI (free) instead. Postgres is external
+# (create a free DB on Neon or Supabase and paste its URL into DATABASE_URL).
+#
+# Deploy:
+#   1. Push this file to the branch Render will build.
+#   2. Render Dashboard -> New -> Blueprint -> select this repo.
+#   3. Fill the `sync: false` secrets when prompted:
+#        DATABASE_URL              (Neon/Supabase connection string, ?sslmode=require)
+#        JUDGE0_RAPIDAPI_KEY       (from rapidapi.com -> Judge0 CE -> your X-RapidAPI-Key)
+#        GOOGLE_CLIENT_ID_WEB/ANDROID/IOS  (Google Cloud OAuth client IDs)
+#   4. First boot runs `prisma migrate deploy` automatically (docker-entrypoint.sh).
+#
+# Notes:
+#   - PORT is intentionally NOT set: Render injects it and the app binds to it
+#     (main.ts reads process.env.PORT).
+#   - Free web services cold-start after 15 min idle (first request ~30-60s).
+services:
+  - type: web
+    name: algoarena-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production            # disables the dev-login backdoor (DevOnlyGuard -> 404)
+      - key: CORS_ORIGINS
+        value: "*"                   # tighten to your real web origin once you have one
+      # --- Database: create a FREE Postgres (Neon/Supabase) and paste its URL ---
+      - key: DATABASE_URL
+        sync: false
+      # --- JWT secrets: Render generates strong random values ---
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_TTL
+        value: 15m
+      - key: JWT_REFRESH_TTL
+        value: 30d
+      # --- Code execution: hosted Judge0 on RapidAPI (free) ---
+      - key: JUDGE0_URL
+        value: https://judge0-ce.p.rapidapi.com
+      - key: JUDGE0_RAPIDAPI_HOST
+        value: judge0-ce.p.rapidapi.com
+      - key: JUDGE0_RAPIDAPI_KEY
+        sync: false
+      # --- Google OAuth (create free client IDs in Google Cloud Console) ---
+      - key: GOOGLE_CLIENT_ID_WEB
+        sync: false
+      - key: GOOGLE_CLIENT_ID_ANDROID
+        sync: false
+      - key: GOOGLE_CLIENT_ID_IOS
+        sync: false

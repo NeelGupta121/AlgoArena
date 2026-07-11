@@ -47,13 +47,26 @@ export class Judge0Service {
 
   constructor(private readonly config: ConfigService) {
     const headers: Record<string, string> = {};
-    const token = this.config.get<string>('JUDGE0_AUTH_TOKEN');
-    if (token) headers['X-Auth-Token'] = token;
-    this.http = axios.create({
-      baseURL: this.config.get<string>('JUDGE0_URL') ?? 'http://localhost:2358',
-      headers,
-      timeout: 30_000,
-    });
+
+    // Hosted Judge0 on RapidAPI (free "Basic" plan): set JUDGE0_RAPIDAPI_KEY to
+    // enable. When absent, fall back to a self-hosted Judge0 (X-Auth-Token).
+    // Both expose the same REST API, so only the base URL + auth headers differ.
+    const rapidApiKey = this.config.get<string>('JUDGE0_RAPIDAPI_KEY');
+    const rapidApiHost =
+      this.config.get<string>('JUDGE0_RAPIDAPI_HOST') ?? 'judge0-ce.p.rapidapi.com';
+
+    let baseURL: string;
+    if (rapidApiKey) {
+      baseURL = this.config.get<string>('JUDGE0_URL') ?? `https://${rapidApiHost}`;
+      headers['X-RapidAPI-Key'] = rapidApiKey;
+      headers['X-RapidAPI-Host'] = rapidApiHost;
+    } else {
+      baseURL = this.config.get<string>('JUDGE0_URL') ?? 'http://localhost:2358';
+      const token = this.config.get<string>('JUDGE0_AUTH_TOKEN');
+      if (token) headers['X-Auth-Token'] = token;
+    }
+
+    this.http = axios.create({ baseURL, headers, timeout: 30_000 });
   }
 
   /**
